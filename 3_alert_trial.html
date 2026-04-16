@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PCC S.T.A.T.S. | Alerts</title>
+    <link rel="icon" type="image/png" href="pcctruelogo.png">
+    <link rel="stylesheet" href="style.css">
+    
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+    <style>
+        .stats-card-maroon { background-color: #800000; color: white; border-radius: 0.75rem; display: flex; align-items: center; gap: 1rem; padding: 1.5rem; }
+        .stats-card-white { background-color: white; border-radius: 0.75rem; display: flex; align-items: center; gap: 1rem; padding: 1.5rem; border: 1px solid #e5e7eb; }
+        .animate-flicker { animation: flicker 2s infinite; }
+        @keyframes flicker { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+        /* Modal specific styling to match the PCC IOT aesthetic */
+        .modal-overlay {
+            position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(4px); display: none; align-items: center;
+            justify-content: center; z-index: 100;
+        }
+        .modal-content {
+            background: white; width: 90%; max-width: 420px; border-radius: 40px;
+            padding: 32px; position: relative; border-top: 6px solid #800000;
+        }
+
+        .sidebar-logo {
+            width: 60px;
+            height: 60px;
+            object-fit: contain;
+            border-radius: 6px;
+        }
+
+    </style>
+</head>
+<body class="antialiased bg-gray-50 text-gray-900">
+
+    <div id="logoutModal" class="modal-overlay" onclick="closeLogoutModal(event)">
+        <div class="modal-content text-center" onclick="event.stopPropagation()">
+            <div class="flex justify-center mb-4">
+                <div class="p-4 bg-red-50 rounded-full text-[#800000]">
+                    <i data-lucide="log-out" class="w-10 h-10"></i>
+                </div>
+            </div>
+            <h2 class="font-black text-xl text-gray-800 uppercase mb-2">Confirm Logout</h2>
+            <p class="text-[10px] font-bold text-gray-400 uppercase mb-8">Are you sure you want to end your session?</p>
+            
+            <div class="flex gap-3">
+                <button onclick="document.getElementById('logoutModal').style.display='none'" 
+                        class="flex-1 bg-gray-100 text-gray-400 font-black py-4 rounded-2xl hover:bg-gray-200 transition-all uppercase text-xs">
+                    Cancel
+                </button>
+                <button onclick="logout()" 
+                        class="flex-1 bg-[#800000] text-white font-black py-4 rounded-2xl shadow-lg hover:bg-[#600000] transition-all uppercase text-xs">
+                    Logout
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <button id="menu-toggle" class="sm:hidden p-4 absolute top-0 left-0 text-[#800000] z-50"><i data-lucide="menu"></i></button>
+
+    <aside id="sidebar" class="sidebar">
+        <div class="sidebar-header flex items-center gap-3">
+            <img class="sidebar-logo" src="statswhite.png">
+            <span>PCC S.T.A.T.S.</span>
+        </div>
+        <nav class="flex-grow mt-6">
+            <a href="1_dashboard_trial.html" class="nav-item"><i data-lucide="layout-dashboard"></i> Dashboard</a>
+            <a href="2_analytics_trial.html" class="nav-item"><i data-lucide="bar-chart-3"></i> Analytics</a>
+            <a href="3_alert_trial.html" class="nav-item active"><i data-lucide="bell"></i> Alerts</a>
+            <a href="4_settings_trial.html" class="nav-item"><i data-lucide="settings"></i> Settings</a>
+        </nav>
+        <div class="p-4 border-t border-white/10">
+            <button onclick="confirmLogout()" class="nav-item opacity-60 w-full text-left">
+                <i data-lucide="log-out"></i> Logout
+            </button>
+        </div>
+    </aside>
+
+    <main class="main-wrapper">
+        <div class="max-w-[1440px] mx-auto p-4 md:p-8 min-h-[calc(100vh-80px)] flex flex-col">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
+                <div class="stats-card-maroon shadow-lg">
+                    <div class="bg-white/20 p-3 rounded-lg"><i data-lucide="layers" class="text-white w-6 h-6"></i></div>
+                    <div><p class="text-[9px] uppercase font-bold opacity-70 tracking-widest">Total Labs</p><h2 id="total-labs" class="text-3xl font-black">--</h2></div>
+                </div>
+                <div class="stats-card-white border-l-4 border-green-500">
+                    <div class="bg-green-50 p-3 rounded-lg text-green-600"><i data-lucide="check-circle" class="w-6 h-6"></i></div>
+                    <div><p class="text-[9px] uppercase font-bold text-gray-400 tracking-widest">Normal</p><h2 id="normal-count" class="text-3xl font-black">--</h2></div>
+                </div>
+                <div class="stats-card-white border-l-4 border-yellow-500">
+                    <div class="bg-yellow-50 p-3 rounded-lg text-yellow-600"><i data-lucide="alert-triangle" class="w-6 h-6"></i></div>
+                    <div><p class="text-[9px] uppercase font-bold text-gray-400 tracking-widest">Critical</p><h2 id="alert-count" class="text-3xl font-black">--</h2></div>
+                </div>
+                <div class="stats-card-white border-l-4 border-blue-500">
+                    <div class="bg-blue-50 p-3 rounded-lg text-blue-600"><i data-lucide="thermometer" class="w-6 h-6"></i></div>
+                    <div><p class="text-[9px] uppercase font-bold text-gray-400 tracking-widest">Avg Temp</p><h2 id="avg-temp" class="text-3xl font-black">--</h2></div>
+                </div>
+            </div>
+
+            <div class="card p-6 min-h-[300px] bg-white rounded-2xl shadow-sm border border-gray-100">
+                <div class="flex items-center justify-between mb-8">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="bell-ring" class="w-5 h-5 text-[#800000]"></i>
+                        <h3 class="font-black text-gray-800 uppercase tracking-widest text-[11px]">Active Incident Log</h3>
+                    </div>
+                    <div id="alert-badge" class="bg-[#800000] text-white text-[9px] font-bold px-3 py-1 rounded-full uppercase">0 Alerts</div>
+                </div>
+                <div id="incident-container" class="space-y-4"></div>
+            </div>
+
+            <div class="mt-8 bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                <div class="p-4 bg-gray-50 border-b border-gray-100 flex justify-between">
+                    <h3 class="text-[10px] font-black uppercase tracking-widest text-gray-500">Resolution History Log</h3>
+                    <button onclick="clearHistory()" class="text-[9px] text-red-400 font-bold uppercase hover:underline">Reset Logs</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs">
+                        <thead><tr class="bg-gray-50 text-gray-400 uppercase text-[9px] border-b border-gray-100"><th class="p-4">Lab</th><th class="p-4">Event Status</th><th class="p-4 text-right">Time Resolved</th></tr></thead>
+                        <tbody id="log-table-body"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-gray-400 px-2 mt-auto pt-10 pb-6">
+                <div class="flex items-center gap-2">
+                    <span class="flex h-2.5 w-2.5 rounded-full bg-green-500 animate-pulse"></span>
+                    Real-time Database Connection: Active
+                </div>
+                <div id="last-update" class="bg-gray-200 px-3 py-1 rounded text-gray-600 tracking-tighter">WAITING FOR SIGNAL...</div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyD6hDeluQQcKSgs-04ZGSc8kzJj1IigLQI",
+            databaseURL: "https://iot-capstone-44337-default-rtdb.asia-southeast1.firebasedatabase.app/",
+            projectId: "iot-capstone-44337"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+
+        // DYNAMIC STATE
+        let labKeys = [];
+        let labsData = {};
+        let resolvedHistory = JSON.parse(localStorage.getItem('pcc_incident_history')) || [];
+        let locallyResolvedKeys = JSON.parse(localStorage.getItem('pcc_resolved_keys')) || [];
+
+        /* --- LOGOUT LOGIC --- */
+        function confirmLogout() {
+            document.getElementById('logoutModal').style.display = 'flex';
+            lucide.createIcons();
+        }
+
+        function closeLogoutModal(e) {
+            if (e.target.id === 'logoutModal') document.getElementById('logoutModal').style.display = 'none';
+        }
+
+        function logout() {
+            window.location.href = "login.html";
+        }
+
+        function resolveIncident(roomKey) {
+            const roomName = roomKey.replace('_', ' ');
+
+            Swal.fire({
+                title: 'Resolve ' + roomName + '?',
+                text: "Status will be updated to Normal in the system.",
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#800000',
+                confirmButtonText: 'Confirm'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    if (!locallyResolvedKeys.includes(roomKey)) {
+                        locallyResolvedKeys.push(roomKey);
+                        localStorage.setItem('pcc_resolved_keys', JSON.stringify(locallyResolvedKeys));
+                    }
+                    
+                    db.ref(roomKey).update({ status: "NORMAL" }).then(() => {
+                        const newLog = { room: roomName, time: new Date().toLocaleString() };
+                        resolvedHistory.unshift(newLog);
+                        localStorage.setItem('pcc_incident_history', JSON.stringify(resolvedHistory));
+                        
+                        renderHistory();
+                        updateAlertsPage(); 
+                        Swal.fire({ icon: 'success', title: 'Incident Resolved', timer: 1000, showConfirmButton: false });
+                    });
+                }
+            });
+        }
+
+        function renderHistory() {
+            const tbody = document.getElementById('log-table-body');
+            tbody.innerHTML = resolvedHistory.map(log => `
+                <tr class="border-b border-gray-50">
+                    <td class="p-4 font-bold">${log.room}</td>
+                    <td class="p-4"><span class="bg-green-100 text-green-700 px-2 py-0.5 rounded text-[10px] font-bold">NORMAL</span></td>
+                    <td class="p-4 text-gray-400 text-right font-mono text-[10px]">${log.time}</td>
+                </tr>
+            `).join('') || '<tr><td colspan="3" class="p-10 text-center text-gray-300">No history found.</td></tr>';
+        }
+
+        function clearHistory() {
+            resolvedHistory = [];
+            locallyResolvedKeys = [];
+            localStorage.removeItem('pcc_incident_history');
+            localStorage.removeItem('pcc_resolved_keys');
+            renderHistory();
+            updateAlertsPage();
+        }
+
+        function updateAlertsPage() {
+            let sumT = 0, criticalCount = 0, incidentHtml = "";
+
+            labKeys.forEach((roomKey) => {
+                const d = labsData[roomKey];
+                const temp = parseFloat(d.temperature) || 0;
+                sumT += temp;
+                
+                const isAlarm = (d.status === "ALARM" || temp > 30);
+                const isNotResolved = !locallyResolvedKeys.includes(roomKey);
+
+                if (isAlarm && isNotResolved) {
+                    criticalCount++;
+                    incidentHtml += `
+                        <div class="flex items-center justify-between p-5 border-2 border-red-500 rounded-xl bg-white shadow-md animate-in slide-in-from-top-4 duration-300">
+                            <div class="flex items-center gap-4">
+                                <div class="p-3 bg-red-600 text-white rounded-lg"><i data-lucide="alert-octagon" class="animate-flicker"></i></div>
+                                <div>
+                                    <h4 class="font-black text-gray-800 text-sm">${roomKey.replace('_', ' ')}</h4>
+                                    <p class="text-[10px] text-red-600 font-bold uppercase tracking-widest">Temperature Critical</p>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-6">
+                                <div class="text-right"><p class="text-[9px] font-bold text-gray-400 uppercase">Live</p><p class="text-2xl font-black text-red-600">${temp.toFixed(1)}°C</p></div>
+                                <button onclick="resolveIncident('${roomKey}')" class="px-5 py-2 bg-[#800000] text-white text-[10px] font-black rounded-lg uppercase shadow-lg hover:bg-black transition-all active:scale-95">Resolve</button>
+                            </div>
+                        </div>`;
+                } else if (!isAlarm) {
+                    const idx = locallyResolvedKeys.indexOf(roomKey);
+                    if (idx > -1) {
+                        locallyResolvedKeys.splice(idx, 1);
+                        localStorage.setItem('pcc_resolved_keys', JSON.stringify(locallyResolvedKeys));
+                    }
+                }
+            });
+
+            // Indicators
+            const total = labKeys.length;
+            document.getElementById('total-labs').innerText = total;
+            document.getElementById('avg-temp').innerText = total > 0 ? (sumT / total).toFixed(1) + "°C" : "--";
+            document.getElementById('alert-count').innerText = criticalCount;
+            document.getElementById('normal-count').innerText = (total - criticalCount);
+            document.getElementById('alert-badge').innerText = criticalCount + " Alerts";
+
+            const container = document.getElementById('incident-container');
+            container.innerHTML = criticalCount > 0 ? incidentHtml : `
+                <div class="flex flex-col items-center justify-center py-20 text-gray-300">
+                    <i data-lucide="shield-check" class="w-12 h-12 mb-2 opacity-20"></i>
+                    <p class="text-[10px] font-bold uppercase">All Labs Operational</p>
+                </div>`;
+            lucide.createIcons();
+            
+            // Update Sync Timestamp
+            document.getElementById('last-update').innerText = "LAST SYNC: " + new Date().toLocaleTimeString();
+        }
+
+        // Global Real-time Listener
+        db.ref().on("value", (snap) => {
+            const data = snap.val();
+            if(data) {
+                labsData = data;
+                labKeys = Object.keys(data).filter(key => key.startsWith("Room_"));
+                updateAlertsPage();
+            }
+        });
+
+        document.getElementById('menu-toggle').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('hidden'));
+        
+        renderHistory();
+    </script>
+</body>
+</html>

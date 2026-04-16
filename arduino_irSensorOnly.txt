@@ -1,0 +1,163 @@
+#include <Firebase_ESP_Client.h>
+#include <Wire.h>
+#include <Arduino.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <DHT.h>
+#include <WiFi.h>
+
+// 🔴 IR ADDED
+#include <IRrecv.h>
+#include <IRutils.h>
+
+// --- CONFIGURATION ---
+#define WIFI_SSID "HUAWEI"
+#define WIFI_PASSWORD "252acdppc"
+#define DATABASE_SECRET "IkugP85EjZi21u7inX36DZdHEaYQqhBWv5rk7zNP"
+#define DATABASE_URL "https://iot-capstone-44337-default-rtdb.asia-southeast1.firebasedatabase.app" 
+
+FirebaseData fbdo;
+FirebaseData stream; 
+FirebaseAuth auth;
+FirebaseConfig config;
+
+#define SCREEN_WIDTH 128 
+#define SCREEN_HEIGHT 64 
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+
+#define DHTPIN 26
+#define DHTTYPE DHT11
+#define LED_PIN 27
+#define RELAY_PIN 25 
+
+// 🔴 IR ADDED (use your chosen pin, e.g., GPIO 4)
+#define IR_PIN 4  
+
+IRrecv irrecv(IR_PIN);
+decode_results results;
+
+DHT dht(DHTPIN, DHTTYPE);
+
+// Thresholds & Status
+float minTemp = 20.0;
+float maxTemp = 30.0;
+unsigned long sendDataPrevMillis = 0;
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(LED_PIN, OUTPUT);
+  pinMode(RELAY_PIN, OUTPUT);
+
+  dht.begin();
+
+  // 🔴 IR ADDED
+  irrecv.enableIRIn();
+  Serial.println("IR Receiver Ready");
+
+  if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) { 
+    Serial.println(F("OLED failed"));
+    for(;;); 
+  }
+
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  config.signer.tokens.legacy_token = DATABASE_SECRET;
+  config.database_url = DATABASE_URL;
+  
+  fbdo.setResponseSize(2048);
+  stream.setResponseSize(2048);
+
+  Firebase.begin(&config, &auth);
+  Firebase.reconnectWiFi(true);
+
+  if (Firebase.RTDB.getJSON(&fbdo, "/Room_1/thresholds")) {
+    FirebaseJson &json = fbdo.jsonObject();
+    FirebaseJsonData jsonData;
+    if (json.get(jsonData, "minTemp")) minTemp = jsonData.floatValue;
+    if (json.get(jsonData, "maxTemp")) maxTemp = jsonData.floatValue;
+  }
+
+  Firebase.RTDB.beginStream(&stream, "/Room_1/thresholds");
+}
+
+void loop() {
+
+  // 🔴 IR ADDED (READ REMOTE)
+  if (irrecv.decode(&results)) {
+    Serial.println("---- IR Signal Received ----");
+
+    // IMPORTANT for AC remote
+    Serial.println(resultToSourceCode(&results));
+
+    // Optional readable info
+    Serial.println(resultToHumanReadableBasic(&results));
+
+    irrecv.resume();
+  }
+
+  // --- FIREBASE STREAM ---
+  if (Firebase.ready() && Firebase.RTDB.readStream(&stream)) {
+    if (stream.streamAvailable()) {
+      String path = stream.dataPath();
+      
+      if (path == "/minTemp" || path.indexOf("minTemp") != -1) {
+        minTemp = stream.floatData();
+      } 
+      else if (path == "/maxTemp" || path.indexOf("maxTemp") != -1) {
+        maxTemp = stream.floatData();
+      }
+      else if (stream.dataType() == "json") {
+        FirebaseJson &json = stream.jsonObject();
+        FirebaseJsonData jsonData;
+        if (json.get(jsonData, "minTemp")) minTemp = jsonData.floatValue;
+        if (json.get(jsonData, "maxTemp")) maxTemp = jsonData.floatValue;
+      }
+    }
+  }
+
+  float t = dht.readTemperature();
+  bool isAlarm = (t < minTemp || t > maxTemp);
+  digitalWrite(LED_PIN, isAlarm ? HIGH : LOW);
+
+  // --- OLED DISPLAY ---
+  display.clearDisplay();
+  display.fillScreen(SSD1306_WHITE); 
+  display.setTextColor(SSD1306_BLACK); 
+  
+  display.setTextSize(1);
+  display.setCursor(5, 5);
+  display.printf("MIN:%.1fC MAX:%.1fC", minTemp, maxTemp); 
+  display.drawLine(0, 15, 128, 15, SSD1306_BLACK);
+
+  display.setTextSize(2);
+  display.setCursor(25, 25);
+  if (isnan(t)) display.print("ERR");
+  else { display.print(t, 1); display.print(" C"); }
+
+  if (isAlarm) {
+    display.fillRect(0, 48, 128, 16, SSD1306_BLACK); 
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(5, 52);
+    display.print(t < minTemp ? "LIMIT: TOO COLD!" : "LIMIT: TOO HOT!");
+  } else {
+    display.setTextSize(1);
+    display.setCursor(10, 52);
+    display.print("SYSTEM: NORMAL");
+  }
+  display.display();
+
+  // Upload Data
+  if (millis() - sendDataPrevMillis > 10000) {
+    sendDataPrevMillis = millis();
+    FirebaseJson json;
+    json.add("temperature", t);
+    json.add("status", isAlarm ? "ALARM" : "NORMAL");
+    Firebase.RTDB.updateNode(&fbdo, "/Room_1", &json);
+  }
+}
